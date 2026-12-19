@@ -1,10 +1,10 @@
 "use strict";
-// Noolflow admin console. Talks to /api/admin/* with the X-Admin-Key header.
+// Noolflow admin console. Signs in with an authenticator (TOTP) code, then calls /api/admin/* with a Bearer token.
 // All text from the server is inserted with textContent (never innerHTML).
 
 const API = "/api/admin";
-const KEY_STORE = "noolflow_admin_key";
-const state = { key: sessionStorage.getItem(KEY_STORE), stats: null, backups: null, page: "overview", q: "", busy: false };
+const TOKEN_STORE = "noolflow_admin_token";
+const state = { token: sessionStorage.getItem(TOKEN_STORE), stats: null, backups: null, page: "overview", q: "", busy: false };
 
 // ---------------------------------------------------------------- helpers
 function el(tag, props, ...kids) {
@@ -56,7 +56,7 @@ function toast(msg, err = false) {
 async function api(path, opts = {}) {
   const res = await fetch(API + path, {
     method: opts.method || "GET",
-    headers: { "X-Admin-Key": state.key || "", ...(opts.body ? { "Content-Type": "application/json" } : {}) },
+    headers: { Authorization: `Bearer ${state.token || ""}`, ...(opts.body ? { "Content-Type": "application/json" } : {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   if (res.status === 401) {
@@ -108,37 +108,42 @@ function ask({ title, message, fields = [], confirm = "Save", danger = false, on
 function showLogin() {
   $("app").hidden = true;
   $("login").hidden = false;
-  $("login-key").value = "";
-  $("login-key").focus();
+  $("login-code").value = "";
+  $("login-code").focus();
 }
 function signOut() {
-  state.key = null;
+  if (state.token) fetch("/api/admin-auth/logout", { method: "POST", headers: { Authorization: `Bearer ${state.token}` } }).catch(() => {});
+  state.token = null;
   state.stats = state.backups = null;
-  sessionStorage.removeItem(KEY_STORE);
+  sessionStorage.removeItem(TOKEN_STORE);
   closeDrawer();
   showLogin();
 }
-$("login-show").addEventListener("click", () => {
-  const i = $("login-key");
-  i.type = i.type === "password" ? "text" : "password";
-  $("login-show").textContent = i.type === "password" ? "Show" : "Hide";
+$("login-code").addEventListener("input", () => {
+  const i = $("login-code");
+  i.value = i.value.replace(/\D/g, "").slice(0, 6);
+  if (i.value.length === 6) $("login-form").requestSubmit();
 });
 $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = $("login-btn");
+  if (btn.disabled) return;
   btn.disabled = true;
   $("login-error").hidden = true;
-  state.key = $("login-key").value.trim();
   try {
-    const res = await fetch(`${API}/stats`, { headers: { "X-Admin-Key": state.key } });
-    if (!res.ok) throw new Error(res.status === 401 ? "That admin key is not correct." : `Sign-in failed (${res.status}).`);
-    state.stats = await res.json();
-    sessionStorage.setItem(KEY_STORE, state.key);
+    const res = await fetch("/api/admin-auth/login", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: $("login-code").value }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || `Sign-in failed (${res.status}).`);
+    state.token = data.token;
+    sessionStorage.setItem(TOKEN_STORE, state.token);
     start();
   } catch (x) {
-    state.key = null;
     $("login-error").textContent = x.message;
     $("login-error").hidden = false;
+    $("login-code").value = "";
+    $("login-code").focus();
   } finally {
     btn.disabled = false;
   }
@@ -532,5 +537,5 @@ function start() {
   route();
   load(!state.stats);
 }
-if (state.key) start();
+if (state.token) start();
 else showLogin();

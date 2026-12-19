@@ -32,6 +32,47 @@ A bare 10-digit number is treated as Indian (`+91`); change `DEFAULT_COUNTRY_COD
 The admin key is in `backend/.admin.env` (gitignored, never commit it). Rotate it with
 `npx wrangler secret put ADMIN_KEY` and update the file.
 
+## Admin console
+
+**https://noolflow-api.tamizhanskgaming.workers.dev/admin/** (local: http://localhost:8787/admin/).
+
+Sign in with the **6-digit code from Authy** (or any authenticator app); no password. A code opens the console for
+12 hours in that browser tab. Each code works once, and every 5 wrong codes lock sign-in (15 min, then 30 min, …
+up to 24 h) until a right code is entered.
+
+- The authenticator secret is the `ADMIN_TOTP_SECRET` worker secret; a copy is in `backend/.admin.env` (gitignored).
+  To add it to a new phone, make a QR of
+  `otpauth://totp/Noolflow:Admin?secret=<ADMIN_TOTP_SECRET>&issuer=Noolflow` or type the secret into Authy by hand.
+- New secret (old phones stop working): generate 20 random bytes as base32, then
+  `npx wrangler secret put ADMIN_TOTP_SECRET`, update `.admin.env` and `.dev.vars`, and scan the new QR.
+- Locked out by wrong codes: `npx wrangler d1 execute noolflow-db --remote --command "UPDATE admin_totp SET fail_count = 0, locked_until = 0"`.
+- Scripts (`admin.sh`, tests) still use the `X-Admin-Key` header with `ADMIN_KEY`.
+
+- **Overview**: users, devices, orders/payments per day (30 days, IST), app versions in use, busiest accounts.
+- **Users**: search, add, edit name, reset password, sign out all devices, disable/enable, delete (types the last
+  4 digits to confirm; a `before-delete` backup is taken first because delete erases all the user's data).
+- **Database & backups**: size, rows per table, backups.
+
+Files: `public/admin/` (static, strict CSP in `public/_headers`); API: `src/routes/admin.ts`, sign-in:
+`src/routes/admin-auth.ts` (+ `src/lib/totp.ts`, tables `admin_sessions`, `admin_totp`).
+
+### Backups
+
+A backup is a full SQL dump (schema + every row) stored in the private R2 bucket `noolflow-backups`.
+
+- **Daily** at 03:00 UTC (08:30 IST) from the cron; the newest 30 daily backups are kept.
+- **Manual**: "Back up now" in the console (never removed automatically).
+- **Before delete**: taken automatically before a user is deleted; the newest 20 are kept.
+
+Restore (command line only, on purpose): download the `.sql` from the console, then
+
+```bash
+npx wrangler d1 create noolflow-restore
+npx wrangler d1 execute noolflow-restore --remote --file=noolflow-<backup>.sql
+```
+
+check the data, point the `DB` binding in `wrangler.jsonc` at the new database and deploy.
+
 ## API
 
 Protected routes need `Authorization: Bearer <accessToken>`.
@@ -57,7 +98,7 @@ Protected routes need `Authorization: Bearer <accessToken>`.
 | GET | `/api/notifications` | `?since=<epoch>` | Broadcasts, plus the user's own when a token is sent |
 | GET | `/api/app/latest` | `?platform=android&build=N` | Is a newer build available? (public) |
 | GET | `/api/app/download/:id` | – | Streams the APK from R2 (public) |
-| * | `/api/admin/...` | header `X-Admin-Key` | Users and releases (see `scripts/admin.sh`) |
+| * | `/api/admin/...` | `Authorization: Bearer` (console, after `/api/admin-auth/login`) or header `X-Admin-Key` (scripts) | Users, stats, backups, releases |
 
 ## Order money rules
 
@@ -97,6 +138,7 @@ From `app/`: `./tool/release_android.sh "What's new" [--mandatory]`. See `app/RE
 npm install
 npm run db:migrate:local && npm run dev   # http://localhost:8787 (secrets in .dev.vars)
 ./scripts/smoke-test.sh                   # 34 end-to-end checks (pass the prod URL to test production)
+python3 scripts/admin-test.py            # admin console API + backups (pass the prod URL for production)
 npm run db:migrate:remote                 # apply migrations to production D1
 npm run deploy                            # deploy to Cloudflare
 npm run types                             # regenerate binding types after editing wrangler.jsonc

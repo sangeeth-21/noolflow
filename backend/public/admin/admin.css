@@ -214,3 +214,5 @@ details summary { cursor: pointer; font-weight: 700; }
   .two { grid-template-columns: 1fr; }
   .stats { grid-template-columns: repeat(2, 1fr); }
 }
+
+.code-input { font-size: 28px; font-weight: 800; letter-spacing: 0.35em; text-align: center; font-variant-numeric: tabular-nums; }

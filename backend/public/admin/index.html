@@ -14,17 +14,15 @@
     <form id="login-form" class="login-card" autocomplete="off">
       <img src="logo.png" alt="" class="login-logo">
       <h1>Noolflow Admin</h1>
-      <p class="muted">Sign in with the admin key to monitor and manage the app.</p>
+      <p class="muted">Open your authenticator app (Authy) and enter the 6-digit code for Noolflow Admin.</p>
       <label class="field">
-        <span>Admin key</span>
-        <div class="input-row">
-          <input id="login-key" type="password" required spellcheck="false" placeholder="Paste the admin key">
-          <button type="button" id="login-show" class="btn ghost sm">Show</button>
-        </div>
+        <span>Authenticator code</span>
+        <input id="login-code" class="code-input" type="text" inputmode="numeric" autocomplete="one-time-code"
+               pattern="[0-9 ]*" maxlength="7" required placeholder="000000">
       </label>
       <p id="login-error" class="error" hidden></p>
       <button class="btn primary block" id="login-btn" type="submit">Sign in</button>
-      <p class="muted small">The key is kept only in this browser tab and is forgotten when you close it.</p>
+      <p class="muted small">Stays signed in for 12 hours in this browser tab.</p>
     </form>
   </main>
 

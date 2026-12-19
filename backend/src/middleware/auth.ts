@@ -40,10 +40,22 @@ export const requireAuth = createMiddleware<AppEnv>(async (c, next) => {
   await next();
 });
 
-/** Admin-only routes: requires the X-Admin-Key header to match the ADMIN_KEY secret. */
+/**
+ * Admin-only routes. Either:
+ *  - the admin console: `Authorization: Bearer <token>` from an authenticator-code sign-in (/api/admin-auth/login), or
+ *  - scripts: the `X-Admin-Key` header matching the ADMIN_KEY secret.
+ */
 export const requireAdmin = createMiddleware<AppEnv>(async (c, next) => {
+  const [scheme, token] = (c.req.header("Authorization") ?? "").split(" ");
+  if (scheme === "Bearer" && token) {
+    const ok = await c.env.DB.prepare("SELECT 1 FROM admin_sessions WHERE token_hash = ? AND expires_at > ?")
+      .bind(await sha256Hex(token), Math.floor(Date.now() / 1000))
+      .first();
+    if (!ok) throw new HTTPException(401, { message: "Admin session expired. Sign in again." });
+    return next();
+  }
   const provided = c.req.header("X-Admin-Key") ?? "";
-  if (!c.env.ADMIN_KEY || !provided) throw new HTTPException(401, { message: "Admin key required" });
+  if (!c.env.ADMIN_KEY || !provided) throw new HTTPException(401, { message: "Admin sign-in required" });
   // Compare fixed-length digests in constant time.
   const enc = new TextEncoder();
   const [a, b] = await Promise.all([sha256Hex(provided), sha256Hex(c.env.ADMIN_KEY)]);

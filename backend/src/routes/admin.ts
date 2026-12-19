@@ -13,9 +13,9 @@ import type { AppEnv, ReleaseRow } from "../types";
 
 const now = () => Math.floor(Date.now() / 1000);
 
-/** Admin API. Every request needs the X-Admin-Key header. */
+/** Admin API. Every request needs an admin console session (authenticator code) or the X-Admin-Key header. */
 export const admin = new Hono<AppEnv>();
-// The admin key is a long random secret (not guessable), so the general API limit is enough.
+// Both credentials are long random secrets (not guessable), so the general API limit is enough.
 admin.use("*", rateLimit("API_LIMITER", "admin"), requireAdmin);
 
 // ================= Users (there is no public sign-up) =================

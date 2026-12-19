@@ -7,6 +7,7 @@ import { timing } from "hono/timing";
 import { HTTPException } from "hono/http-exception";
 import { auth } from "./routes/auth";
 import { admin } from "./routes/admin";
+import { adminAuth } from "./routes/admin-auth";
 import { app as appUpdates } from "./routes/app";
 import { notifications } from "./routes/notifications";
 import { push } from "./routes/push";
@@ -67,6 +68,7 @@ app.get("/health", async (c) => {
 });
 
 app.route("/api/auth", auth);
+app.route("/api/admin-auth", adminAuth);
 app.route("/api/admin", admin);
 app.route("/api/app", appUpdates);
 app.route("/api/notifications", notifications);

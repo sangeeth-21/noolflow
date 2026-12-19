@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Admin console API: stats, user detail, sign out devices, backups (create/list/download/delete).
+"""Admin console API: authenticator (TOTP) sign-in, stats, user detail, sign out devices, backups (create/list/download/delete).
 
   python3 scripts/admin-test.py                        # local (key from .dev.vars)
   python3 scripts/admin-test.py https://...workers.dev  # production (key from .admin.env)
@@ -10,6 +10,7 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8787"
 HERE = os.path.dirname(os.path.abspath(__file__))
 keyfile = os.path.join(HERE, "..", ".dev.vars" if BASE.startswith("http://localhost") else ".admin.env")
 KEY = os.environ.get("NOOLFLOW_ADMIN_KEY") or next(l.split("=", 1)[1].strip() for l in open(keyfile) if l.startswith("ADMIN_KEY="))
+TOTP = next((l.split("=", 1)[1].strip() for l in open(keyfile) if l.startswith("ADMIN_TOTP_SECRET=")), None)
 PASS = "Str0ngPassw0rd"
 fails = 0
 
@@ -46,7 +47,39 @@ def raw(path):
         return r.status, r.headers, r.read().decode()
 
 
-# --- auth
+def totp(secret, step):
+    import base64, hashlib, hmac, struct
+    mac = hmac.new(base64.b32decode(secret), struct.pack(">Q", step), hashlib.sha1).digest()
+    o = mac[-1] & 15
+    return f"{(struct.unpack('>I', mac[o:o + 4])[0] & 0x7fffffff) % 1000000:06d}"
+
+
+# --- authenticator sign-in (console)
+if TOTP:
+    step = int(time.time() // 30)
+    wrong = next(c for c in ("000000", "111111", "222222") if c not in {totp(TOTP, step + d) for d in (-1, 0, 1)})
+    check("wrong code -> 401", 401, call("POST", "/api/admin-auth/login", {"code": wrong})[0])
+    s, lg = call("POST", "/api/admin-auth/login", {"code": totp(TOTP, step)})
+    if s == 401:  # this step was already used (e.g. someone just signed in); use the next one
+        time.sleep(31 - time.time() % 30); step += 1
+        s, lg = call("POST", "/api/admin-auth/login", {"code": totp(TOTP, step)})
+    check("right code -> token", True, s == 200 and bool(lg.get("token")))
+    tok = lg.get("token")
+    def bearer(path):
+        req = urllib.request.Request(BASE + path, headers={"Authorization": f"Bearer {tok}", "User-Agent": "noolflow-admin-test/1.0"})
+        try:
+            with urllib.request.urlopen(req) as r: return r.status
+        except urllib.error.HTTPError as e: return e.code
+    check("console token opens stats", 200, bearer("/api/admin/stats"))
+    check("same code can't be used again", 401, call("POST", "/api/admin-auth/login", {"code": totp(TOTP, step)})[0])
+    check("older code rejected", 401, call("POST", "/api/admin-auth/login", {"code": totp(TOTP, step - 1)})[0])
+    call("POST", "/api/admin-auth/logout", token=tok)
+    check("token rejected after sign out", 401, bearer("/api/admin/stats"))
+    check("made-up token rejected", 401, call("GET", "/api/admin/stats", token="x" * 43)[0])
+else:
+    print("SKIP  authenticator sign-in (no ADMIN_TOTP_SECRET in key file)")
+
+# --- admin key (scripts)
 check("stats without key -> 401", 401, call("GET", "/api/admin/stats")[0])
 s, st = call("GET", "/api/admin/stats", admin=True)
 check("stats -> 200", 200, s)
