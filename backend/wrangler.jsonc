@@ -1,0 +1,56 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "noolflow-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-27",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // Run the Worker close to the D1 database (fewer round-trip ms per query)
+  "placement": { "mode": "smart" },
+
+  // Daily cleanup of expired sessions + automatic database backup (see scheduled() in src/index.ts)
+  "triggers": { "crons": ["0 3 * * *"] },
+
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "traces": { "enabled": true }
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "noolflow-db",
+      "database_id": "ce57e715-b236-4209-a3f1-2186d85b6b2e",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  "kv_namespaces": [
+    { "binding": "CACHE", "id": "3aef23c0b8c04a89acb8db1338743817" }
+  ],
+
+  // App release files (APKs) for in-app auto-update
+  "r2_buckets": [
+    { "binding": "RELEASES", "bucket_name": "noolflow-releases" },
+    // Database backups (private; only reachable through the admin API)
+    { "binding": "BACKUPS", "bucket_name": "noolflow-backups" }
+  ],
+
+  // Admin web app (public/admin) — served as static files at /admin/
+  "assets": { "directory": "./public", "html_handling": "auto-trailing-slash", "not_found_handling": "none" },
+
+  // Cloudflare-native rate limiting (per-location counters, period must be 10 or 60s)
+  "ratelimits": [
+    { "name": "AUTH_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
+    { "name": "API_LIMITER",  "namespace_id": "1002", "simple": { "limit": 300, "period": 60 } }
+  ],
+
+  "vars": {
+    "ALLOWED_ORIGINS": "http://localhost:3000,http://localhost:5173",
+    "ACCESS_TOKEN_TTL": "900",
+    "REFRESH_TOKEN_TTL": "2592000",
+    "DEFAULT_COUNTRY_CODE": "+91"
+  }
+  // Secrets (set with `wrangler secret put`): JWT_SECRET, ADMIN_KEY
+}

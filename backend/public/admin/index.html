@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Noolflow Admin</title>
+  <link rel="icon" href="favicon.png">
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+  <!-- Sign in -->
+  <main id="login" class="login" hidden>
+    <form id="login-form" class="login-card" autocomplete="off">
+      <img src="logo.png" alt="" class="login-logo">
+      <h1>Noolflow Admin</h1>
+      <p class="muted">Sign in with the admin key to monitor and manage the app.</p>
+      <label class="field">
+        <span>Admin key</span>
+        <div class="input-row">
+          <input id="login-key" type="password" required spellcheck="false" placeholder="Paste the admin key">
+          <button type="button" id="login-show" class="btn ghost sm">Show</button>
+        </div>
+      </label>
+      <p id="login-error" class="error" hidden></p>
+      <button class="btn primary block" id="login-btn" type="submit">Sign in</button>
+      <p class="muted small">The key is kept only in this browser tab and is forgotten when you close it.</p>
+    </form>
+  </main>
+
+  <!-- App -->
+  <div id="app" class="shell" hidden>
+    <aside class="sidebar">
+      <div class="brand"><img src="logo.png" alt=""><div><b>Noolflow</b><span>Admin console</span></div></div>
+      <nav id="nav">
+        <a href="#overview" data-page="overview"><i class="ico ico-grid"></i>Overview</a>
+        <a href="#users" data-page="users"><i class="ico ico-users"></i>Users</a>
+        <a href="#database" data-page="database"><i class="ico ico-db"></i>Database &amp; backups</a>
+      </nav>
+      <button id="signout" class="btn ghost-dark block">Sign out</button>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div><h2 id="page-title">Overview</h2><p id="updated" class="muted small"></p></div>
+        <button id="refresh" class="btn ghost"><i class="ico ico-refresh"></i>Refresh</button>
+      </header>
+      <section id="page-overview" class="page"></section>
+      <section id="page-users" class="page" hidden></section>
+      <section id="page-database" class="page" hidden></section>
+    </div>
+  </div>
+
+  <!-- Drawer (user details) and dialogs -->
+  <div id="drawer-backdrop" class="backdrop" hidden></div>
+  <aside id="drawer" class="drawer" hidden></aside>
+  <dialog id="dialog" class="dialog"></dialog>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script src="admin.js"></script>
+</body>
+</html>

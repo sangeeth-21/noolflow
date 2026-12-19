@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Adaptive launcher icon background (from flutter_launcher_icons) -->
+    <color name="ic_launcher_background">#FFFFFF</color>
+    <!-- Notification accent colour -->
+    <color name="noolflow_orange">#FE4302</color>
+</resources>
