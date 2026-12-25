@@ -20,6 +20,9 @@ class PaymentFormScreen extends StatefulWidget {
   /// 'debit' or 'credit'. Defaults to the side a normal payment goes on.
   final String? side;
   final StatementEntry? existing;
+
+  /// Balance still due on the account: offers "Full payment" (that amount) or "Partial payment".
+  final double? due;
   const PaymentFormScreen({
     super.key,
     required this.kind,
@@ -27,6 +30,7 @@ class PaymentFormScreen extends StatefulWidget {
     required this.partyName,
     this.side,
     this.existing,
+    this.due,
   });
 
   @override
@@ -44,6 +48,16 @@ class _PaymentFormScreenState extends State<PaymentFormScreen> {
   late bool _adjustment = widget.existing?.isAdjustment ?? (_side != paymentSide(widget.kind));
   bool _saving = false;
   String? _error;
+  // Full / partial (new payments when there is a balance due).
+  bool _full = false;
+
+  double? get _due => widget.due != null && widget.due! > 0.005 && !isEdit ? widget.due : null;
+  bool get _showSplit => _due != null && !_adjustment;
+
+  void _setFull(bool full) => setState(() {
+        _full = full;
+        _amount.text = full ? _num(_due) : '';
+      });
 
   bool get isEdit => widget.existing != null;
   bool get isDebit => _side == 'debit';
@@ -163,7 +177,10 @@ class _PaymentFormScreenState extends State<PaymentFormScreen> {
                         elevation: _adjustment == adj ? 1 : 0,
                         child: InkWell(
                           borderRadius: BorderRadius.circular(11),
-                          onTap: isEdit ? null : () => setState(() => _adjustment = adj),
+                          onTap: isEdit ? null : () => setState(() {
+                                _adjustment = adj;
+                                if (adj && _full) _setFull(false);
+                              }),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(vertical: 10),
                             child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -183,9 +200,32 @@ class _PaymentFormScreenState extends State<PaymentFormScreen> {
                 ]),
               ),
               const SizedBox(height: 18),
+              if (_showSplit) ...[
+                Row(children: [
+                  for (final (full, label) in [(true, tr('Full payment')), (false, tr('Partial payment'))]) ...[
+                    if (!full) const SizedBox(width: 10),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: SizedBox(width: double.infinity, child: Text(label, textAlign: TextAlign.center)),
+                        selected: _full == full,
+                        onSelected: (_) => _setFull(full),
+                        selectedColor: Brand.navy,
+                        backgroundColor: Colors.white,
+                        side: BorderSide(color: _full == full ? Brand.navy : Brand.border),
+                        labelStyle: TextStyle(
+                            fontFamily: Brand.font, fontWeight: FontWeight.w700, color: _full == full ? Colors.white : Brand.navy),
+                        showCheckmark: false,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                  ],
+                ]),
+                const SizedBox(height: 14),
+              ],
               if (_error != null) ...[ErrorBanner(_error!), const SizedBox(height: 16)],
               TextFormField(
                 controller: _amount,
+                readOnly: _showSplit && _full,
                 autofocus: !isEdit,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: [
@@ -195,6 +235,7 @@ class _PaymentFormScreenState extends State<PaymentFormScreen> {
                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 22),
                 decoration: InputDecoration(
                   labelText: tr('Amount'),
+                  helperText: _showSplit ? tr('Balance {amount}', {'amount': rupee(_due!)}) : null,
                   prefixText: '₹ ',
                   prefixStyle: const TextStyle(color: Brand.navy, fontWeight: FontWeight.w800, fontSize: 22, fontFamily: Brand.font),
                 ),

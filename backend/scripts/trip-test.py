@@ -119,7 +119,7 @@ try:
           tuple(wd[0]["yarnPayment"][k] for k in ("amount", "yarnValue", "tax", "status")))
     check("one-way order total yarn payment 52,500", (52500, 2500, "pending"), tuple(w["yarnPayment"][k] for k in ("amount", "tax", "status")))
     s, b = call("PATCH", f"{L}/orders/{w['id']}/yarn-payment", {"status": "paid", "dropId": wd[0]["id"]}, tok)
-    check("one drop paid → order still pending", ("paid", "pending", "pending"),
+    check("one drop paid → order partly paid", ("paid", "pending", "partial"),
           (b["item"]["drops"][0]["yarnPayment"]["status"], b["item"]["drops"][1]["yarnPayment"]["status"], b["item"]["yarnPayment"]["status"]))
     s, b = call("GET", f"{L}/orders?yarn=pending", token=tok)
     check("yarn=pending lists it", True, w["id"] in [x["id"] for x in b["items"]])

@@ -7,6 +7,8 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'challan_sheet.dart';
 import 'order_form_screen.dart';
+import 'yarn_payment_sheet.dart';
+import '../accounts.dart';
 import '../i18n.dart';
 
 class OrderDetailScreen extends StatefulWidget {
@@ -21,14 +23,28 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   late Order _o = widget.order;
   bool _busy = false;
 
-  /// Seq of the drop whose yarn payment is being saved.
-  int? _yarnBusy;
+  /// Id of the yarn payment being removed.
+  String? _yarnBusy;
 
-  Future<void> _setYarnPaid(OrderDrop d, bool paid) async {
-    if (paid == d.yarnPaid) return;
-    setState(() => _yarnBusy = d.seq);
+  Future<void> _payYarn(OrderDrop d) async {
+    final o = await recordYarnPayment(context, _o, d);
+    if (o == null || !mounted) return;
+    setState(() => _o = o);
+    final nd = o.drops.firstWhere((x) => x.id == d.id, orElse: () => d);
+    showSnack(context, nd.yarnPaid ? tr('Yarn payment paid in full') : tr('Payment saved · balance {amount}', {'amount': rupee(nd.yarnBalance)}));
+  }
+
+  Future<void> _deleteYarnPay(YarnPay p) async {
+    final ok = await confirmDialog(context,
+        title: tr('Delete this payment?'),
+        message: tr('{amount} on {date}. It will be hidden and the balance recalculated. Nothing is erased from your records.',
+            {'amount': rupee(p.amount), 'date': formatDate(parseIso(p.date))}),
+        confirm: tr('Delete'),
+        destructive: true);
+    if (!ok || !mounted) return;
+    setState(() => _yarnBusy = p.id);
     try {
-      final o = await OrdersStore.instance.setYarnPaid(_o, paid, drop: d.id == null ? null : d);
+      final o = await OrdersStore.instance.deleteYarnPayment(_o, p);
       if (mounted) setState(() => _o = o);
     } on ApiException catch (e) {
       if (mounted) showSnack(context, tr(e.message));
@@ -38,14 +54,26 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   }
 
   Widget _yarnCard(Order o, OrderDrop d) {
-    final busy = _yarnBusy != null;
+    final pays = d.yarnPayments;
+    final color = d.yarnPaid ? Brand.success : (d.yarnPartial ? Brand.navy : Brand.orange);
     return AppCard(
       padding: const EdgeInsets.all(16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(tr('{party} pays {mill}', {'party': d.customerName, 'mill': o.supplierName}),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Brand.textMuted, fontSize: 12.5, fontWeight: FontWeight.w600)),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: Text(tr('{party} pays {mill}', {'party': d.customerName, 'mill': o.supplierName}),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Brand.textMuted, fontSize: 12.5, fontWeight: FontWeight.w600)),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(99)),
+            child: Text(d.yarnPaid ? tr('Paid') : (d.yarnPartial ? tr('Part paid') : tr('Pending')),
+                style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w800)),
+          ),
+        ]),
         const SizedBox(height: 4),
         Text(d.yarnDue > 0 ? rupee(d.yarnDue) : tr('Price not entered'),
             style: const TextStyle(color: Brand.navy, fontSize: 22, fontWeight: FontWeight.w800)),
@@ -57,28 +85,60 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             ].join('  '),
             style: const TextStyle(color: Brand.textMuted, fontSize: 12.5),
           ),
-        const SizedBox(height: 14),
-        Row(children: [
-          Expanded(
-              child: _YarnStatusButton(
-                  label: tr('Pending'),
-                  selected: !d.yarnPaid,
-                  color: Brand.orange,
-                  icon: _yarnBusy == d.seq && d.yarnPaid ? Icons.hourglass_top_rounded : Icons.schedule_rounded,
-                  onTap: busy ? null : () => _setYarnPaid(d, false))),
-          const SizedBox(width: 10),
-          Expanded(
-              child: _YarnStatusButton(
-                  label: tr('Paid'),
-                  selected: d.yarnPaid,
-                  color: Brand.success,
-                  icon: _yarnBusy == d.seq && !d.yarnPaid ? Icons.hourglass_top_rounded : Icons.check_circle_rounded,
-                  onTap: busy ? null : () => _setYarnPaid(d, true))),
-        ]),
+        if (d.yarnDue > 0) ...[
+          const SizedBox(height: 12),
+          YarnProgress(due: d.yarnDue, paid: d.yarnPaidSoFar, balance: d.yarnBalance),
+        ],
+        // Payment log
+        if (pays.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text(tr('Payments'), style: const TextStyle(color: Brand.navy, fontWeight: FontWeight.w800, fontSize: 13)),
+          for (final p in pays)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(children: [
+                Icon(PayMethod.from(p.method).icon, size: 18, color: Brand.textMuted),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('${formatDate(parseIso(p.date))} · ${PayMethod.from(p.method).label}',
+                        style: const TextStyle(color: Brand.navy, fontWeight: FontWeight.w700, fontSize: 13)),
+                    if (p.note != null)
+                      Text(tr(p.note!), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.textMuted, fontSize: 12)),
+                  ]),
+                ),
+                Text(rupee(p.amount), style: const TextStyle(color: Brand.success, fontWeight: FontWeight.w800)),
+                SizedBox(
+                  width: 36,
+                  child: _yarnBusy == p.id
+                      ? const Center(child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
+                      : IconButton(
+                          tooltip: tr('Delete'),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _yarnBusy != null ? null : () => _deleteYarnPay(p),
+                          icon: const Icon(Icons.close_rounded, size: 18, color: Brand.textMuted),
+                        ),
+                ),
+              ]),
+            ),
+        ],
+        if (!d.yarnPaid && d.id != null) ...[
+          const SizedBox(height: 14),
+          FilledButton.icon(
+            onPressed: () => _payYarn(d),
+            style: FilledButton.styleFrom(
+              backgroundColor: Brand.success,
+              minimumSize: const Size.fromHeight(46),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            icon: const Icon(Icons.add_card_rounded, size: 20),
+            label: Text(d.yarnPartial ? tr('Add payment') : tr('Record payment'), style: const TextStyle(fontWeight: FontWeight.w800)),
+          ),
+        ],
         const SizedBox(height: 8),
         Text(
           d.yarnPaid && d.yarnPaidAt != null
-              ? tr('Marked paid on {date}', {'date': formatDate(d.yarnPaidAt!)})
+              ? tr('Paid in full on {date}', {'date': formatDate(d.yarnPaidAt!)})
               : tr('The party pays the mill directly. Not added to your accounts.'),
           style: const TextStyle(color: Brand.textMuted, fontSize: 12),
         ),
@@ -566,36 +626,3 @@ class _StatusStepper extends StatelessWidget {
   }
 }
 
-class _YarnStatusButton extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final Color color;
-  final IconData icon;
-  final VoidCallback? onTap;
-  const _YarnStatusButton({required this.label, required this.selected, required this.color, required this.icon, this.onTap});
-
-  @override
-  Widget build(BuildContext context) => Material(
-        color: selected ? color : Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: selected ? color : Brand.border),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Icon(icon, size: 18, color: selected ? Colors.white : color),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(label,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: selected ? Colors.white : Brand.navy, fontWeight: FontWeight.w800)),
-              ),
-            ]),
-          ),
-        ),
-      );
-}

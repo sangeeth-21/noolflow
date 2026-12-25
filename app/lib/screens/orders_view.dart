@@ -444,8 +444,9 @@ class YarnPaymentLine extends StatelessWidget {
     final color = o.yarnPaid ? Brand.success : Brand.orange;
     final yarnDrops = o.drops.where((d) => d.hasYarnPayment).toList();
     final paidDrops = yarnDrops.where((d) => d.yarnPaid).length;
-    // Several parties, some paid: "1/2 paid".
+    // Several parties, some paid: "1/2 paid"; one party paid in part: "Part paid".
     final partial = !o.yarnPaid && paidDrops > 0;
+    final partPaid = !o.yarnPaid && !partial && o.yarnPaidSoFar > 0;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(color: color.withValues(alpha: 0.07), borderRadius: BorderRadius.circular(10)),
@@ -454,9 +455,11 @@ class YarnPaymentLine extends StatelessWidget {
         const SizedBox(width: 6),
         Expanded(
           child: Text(
-            o.yarnDue > 0
-                ? tr('Yarn to mill {amount}', {'amount': rupee(o.yarnDue)})
-                : tr('Yarn to mill (price not entered)'),
+            o.yarnDue <= 0
+                ? tr('Yarn to mill (price not entered)')
+                : !o.yarnPaid && o.yarnPaidSoFar > 0
+                    ? tr('Yarn to mill: {balance} of {amount} due', {'balance': rupee(o.yarnBalance), 'amount': rupee(o.yarnDue)})
+                    : tr('Yarn to mill {amount}', {'amount': rupee(o.yarnDue)}),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(color: Brand.navy, fontSize: 13, fontWeight: FontWeight.w700),
@@ -468,7 +471,9 @@ class YarnPaymentLine extends StatelessWidget {
               ? tr('Paid')
               : partial
                   ? tr('{n}/{total} paid', {'n': paidDrops, 'total': yarnDrops.length})
-                  : tr('Pending'),
+                  : partPaid
+                      ? tr('Part paid')
+                      : tr('Pending'),
           color: color,
           icon: o.yarnPaid ? Icons.check_circle_rounded : Icons.schedule_rounded,
         ),

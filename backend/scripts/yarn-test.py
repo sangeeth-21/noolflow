@@ -67,9 +67,11 @@ try:
     check("bad status rejected", 400, call("PATCH", f"{L}/orders/{o['id']}/yarn-payment", {"status": "half"}, tok)[0])
     check("other user can't change it", 404, call("PATCH", f"{L}/orders/{o['id']}/yarn-payment", {"status": "pending"}, tok2)[0])
 
-    # Editing the order keeps the status; the amount follows the new figures
+    # Editing the order: the amount follows the new figures; a higher amount leaves the rest due (v1.6: paid = amounts logged)
+    paid_before = b["item"]["yarnPayment"]["amount"] if "item" in b else None
     s, b = call("PUT", f"{L}/orders/{o['id']}", {**base, "mode": "one_way", "yarnPricePerKg": 250}, tok)
-    check("edit keeps paid, amount updates to ₹1,25,000", (200, "paid", 125000), (s, b["item"]["yarnPayment"]["status"], b["item"]["yarnPayment"]["amount"]))
+    check("edit raises amount to ₹1,25,000: rest is due", (200, "partial", 125000, 125000 - paid_before),
+          (s, b["item"]["yarnPayment"]["status"], b["item"]["yarnPayment"]["amount"], b["item"]["yarnPayment"]["balance"]))
     s, b = call("PATCH", f"{L}/orders/{o['id']}/yarn-payment", {"status": "pending"}, tok)
     check("back to pending", ("pending", None), (b["item"]["yarnPayment"]["status"], b["item"]["yarnPayment"]["paidAt"]))
 

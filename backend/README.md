@@ -91,7 +91,9 @@ Protected routes need `Authorization: Bearer <accessToken>`.
 | GET/POST/PUT/DELETE | `/api/ledger/fuel` | – | Fuel fills (date, vehicle, petrol bunk, litres, amount, bill no.); `?from&to&vehicleId&bunkId` |
 | GET/POST/PUT/DELETE | `/api/ledger/orders` | `?from&to&q&limit` | Orders; totals (profit & loss) for the date range |
 | GET | `/api/ledger/orders?status=…&yarn=pending\|paid` | – | Order list filters used by the Pending tab (`yarn` = one-way, not cancelled) |
-| PATCH | `/api/ledger/orders/:id/yarn-payment` | `{status: pending\|paid}` | Yarn payment status (party → mill), one-way orders only |
+| POST | `/api/ledger/orders/:id/yarn-payments` | `{dropId, full?, amount?, date, method?, note?}` | Yarn payment (party → mill, one-way orders): the full balance (`full: true`) or a part (`amount`). Each payment is logged; the drop is paid once the payments cover yarn + GST |
+| DELETE | `/api/ledger/orders/:id/yarn-payments/:pid` | – | Remove (hide) a yarn payment; the balance is recalculated |
+| PATCH | `/api/ledger/orders/:id/yarn-payment` | `{status: pending\|paid}` | Apps before 1.6: Paid = pay the rest today, Pending = hide the drop's payments |
 | GET | `/api/ledger/statement/:kind/:id` | `?from&to` | Credit/debit statement of a customer, supplier or driver |
 | POST/PUT/DELETE | `/api/ledger/payments` | – | Payments and manual debit/credit adjustments |
 | GET | `/api/ledger/balances`, `/api/ledger/summary` | – | Outstanding amounts; dashboard figures |

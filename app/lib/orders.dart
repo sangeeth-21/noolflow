@@ -111,6 +111,25 @@ class OrderDrop {
     final t = (_yarnPayment?['paidAt'] as num?)?.toInt();
     return t == null ? null : DateTime.fromMillisecondsSinceEpoch(t * 1000);
   }
+  /// Paid so far (in one go or in parts) and what is still due.
+  double get yarnPaidSoFar => _d(_yarnPayment?['paid']);
+  double get yarnBalance => _yarnPayment?['balance'] == null ? (yarnPaid ? 0 : yarnDue) : _d(_yarnPayment?['balance']);
+  bool get yarnPartial => !yarnPaid && yarnPaidSoFar > 0;
+  /// Every payment towards it, oldest first.
+  List<YarnPay> get yarnPayments => [
+        for (final p in (_yarnPayment?['payments'] as List?) ?? const []) YarnPay((p as Map).cast<String, dynamic>()),
+      ];
+}
+
+/// One payment a party made to the mill towards a drop's yarn (full or a part).
+class YarnPay {
+  final Map<String, dynamic> raw;
+  YarnPay(this.raw);
+  String get id => raw['id'] as String;
+  double get amount => _d(raw['amount']);
+  String get date => raw['date'] as String;
+  String get method => raw['method'] as String? ?? 'other';
+  String? get note => (raw['note'] as String?)?.trim().isEmpty ?? true ? null : raw['note'] as String;
 }
 
 class Order {
@@ -214,6 +233,8 @@ class Order {
     final t = (_yarnPayment?['paidAt'] as num?)?.toInt();
     return t == null ? null : DateTime.fromMillisecondsSinceEpoch(t * 1000);
   }
+  double get yarnPaidSoFar => _d(_yarnPayment?['paid']);
+  double get yarnBalance => _yarnPayment?['balance'] == null ? (yarnPaid ? 0 : yarnDue) : _d(_yarnPayment?['balance']);
   /// + when earned, − when paid.
   double get signedCommission => commissionPaid ? -commission : commission;
 
@@ -478,12 +499,26 @@ class OrdersStore extends ChangeNotifier {
     return updated;
   }
 
-  /// One drop's yarn payment with [drop], or every drop of the order without it.
-  Future<Order> setYarnPaid(Order o, bool paid, {OrderDrop? drop}) async {
-    final updated = Order(await ApiClient.instance.orderSetYarnPayment(o.id, paid ? 'paid' : 'pending', dropId: drop?.id));
+  /// Records a party's payment to the mill for one drop's yarn: the whole balance ([full])
+  /// or a part ([amount]). Logged with its date, method and note.
+  Future<Order> addYarnPayment(Order o, OrderDrop d,
+      {required bool full, double? amount, required String date, required String method, String? note}) async {
+    final updated = Order(await ApiClient.instance.orderAddYarnPayment(o.id,
+        dropId: d.id!, full: full, amount: amount, date: date, method: method, note: note));
+    _yarnChanged();
+    return updated;
+  }
+
+  /// Removes (hides) a yarn payment entered by mistake.
+  Future<Order> deleteYarnPayment(Order o, YarnPay p) async {
+    final updated = Order(await ApiClient.instance.orderDeleteYarnPayment(o.id, p.id));
+    _yarnChanged();
+    return updated;
+  }
+
+  void _yarnChanged() {
     revision++; // only the order list changes; balances and profit don't
     notifyListeners();
-    return updated;
   }
 
   Future<void> delete(Order o) async {

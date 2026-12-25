@@ -289,9 +289,20 @@ class ApiClient {
           'challans': [for (final e in challans.entries) {'dropId': e.key, 'challanNo': e.value}],
       }));
 
-  Future<Map<String, dynamic>> orderSetYarnPayment(String id, String status, {String? dropId}) async => _item(
-    await _send('PATCH', '/api/ledger/orders/$id/yarn-payment', auth: true, body: {'status': status, 'dropId': ?dropId}),
-  );
+  /// A party's payment to the mill for one drop's yarn: the whole balance ([full]) or [amount].
+  Future<Map<String, dynamic>> orderAddYarnPayment(String id,
+          {required String dropId, required bool full, double? amount, required String date, required String method, String? note}) async =>
+      _item(await _send('POST', '/api/ledger/orders/$id/yarn-payments', auth: true, body: {
+        'dropId': dropId,
+        'full': full,
+        if (!full) 'amount': amount,
+        'date': date,
+        'method': method,
+        if (note != null && note.isNotEmpty) 'note': note,
+      }));
+
+  Future<Map<String, dynamic>> orderDeleteYarnPayment(String id, String paymentId) async =>
+      _item(await _send('DELETE', '/api/ledger/orders/$id/yarn-payments/$paymentId', auth: true));
 
   Future<void> orderDelete(String id) => _send('DELETE', '/api/ledger/orders/$id', auth: true);
 

@@ -84,9 +84,27 @@ Map<String, dynamic> dropJson(int seq, String cid, String name, int bundles, Str
       'bundles': bundles, 'kgPerBundle': 50, 'weightKg': bundles * 50, 'dropArea': area, 'warehouse': null, 'billNo': bill,
       'transportPerBundle': 500, 'transportCharge': bundles * 500, 'yarnCost': bundles * 50 * 200, 'yarnProfit': 0,
       'bill': bundles * 500, 'taxAmount': 0, 'billWithTax': bundles * 500,
-      'yarnPayment': {'amount': bundles * 50 * 224, 'yarnValue': bundles * 50 * 200, 'tax': bundles * 50 * 24, 'status': status,
-        'paidAt': status == 'paid' ? 1795800000 : null},
+      'yarnPayment': yarnPay(bundles * 50 * 224.0, bundles * 50 * 200.0, bundles * 50 * 24.0, status, 'dr$seq'),
     };
+
+/// Yarn payment of one drop: paid in full (one bank payment), part paid (two payments) or pending.
+Map<String, dynamic> yarnPay(double due, double value, double tax, String status, String dropId) {
+  final payments = switch (status) {
+    'paid' => [
+        {'id': 'yp1', 'dropId': dropId, 'amount': due, 'date': '2026-12-06', 'method': 'bank', 'note': 'NEFT ref 55120', 'createdAt': 1795800000},
+      ],
+    'partial' => [
+        {'id': 'yp2', 'dropId': dropId, 'amount': 30000, 'date': '2026-12-07', 'method': 'upi', 'note': 'UPI ref 88213', 'createdAt': 1795800000},
+        {'id': 'yp3', 'dropId': dropId, 'amount': 20000, 'date': '2026-12-12', 'method': 'cash', 'note': null, 'createdAt': 1795900000},
+      ],
+    _ => <Map<String, dynamic>>[],
+  };
+  final paid = payments.fold<double>(0, (s, p) => s + (p['amount'] as num));
+  return {
+    'amount': due, 'yarnValue': value, 'tax': tax, 'paid': paid, 'balance': due - paid, 'status': status,
+    'paidAt': status == 'paid' ? 1795800000 : null, 'payments': payments,
+  };
+}
 
 /// One trip, two parties (one-way, 12% GST on the yarn the parties pay the mill).
 Map<String, dynamic> multiOrder() => {
@@ -95,10 +113,10 @@ Map<String, dynamic> multiOrder() => {
       'yarnWeightKg': 800, 'bundles': 16, 'transportCharge': 8000, 'loadingCharge': 480, 'driverSalary': 0,
       'yarnCost': 160000, 'customerBill': 8000, 'billWithTax': 8000, 'taxPercent': 12, 'transportProfit': 4600,
       'billNo': 'INV-201',
-      'yarnPayment': {'amount': 179200, 'tax': 19200, 'status': 'pending', 'paidAt': null},
+      'yarnPayment': {'amount': 179200, 'tax': 19200, 'paid': 162000, 'balance': 17200, 'status': 'partial', 'paidAt': null},
       'drops': [
         {...dropJson(1, 'c1', 'Lakshmi Textiles', 10, 'Kumaran Road, Gate 2', 'INV-201', 'paid'), 'challanNo': 'DC-5501'},
-        dropJson(2, 'c2', 'Sri Murugan Knits', 6, 'Avinashi Road', 'INV-202', 'pending'),
+        dropJson(2, 'c2', 'Sri Murugan Knits', 6, 'Avinashi Road', 'INV-202', 'partial'),
       ],
     };
 
@@ -391,6 +409,31 @@ void main() {
           await t.drag(find.byType(ListView).first, const Offset(0, -700));
           await t.pumpAndSettle();
           await t.tap(find.text('ஒப்படைக்கப்பட்டது').first);
+        }));
+    testWidgets('41 yarn payment sheet full', (t) => shot(t, '41_yarn_sheet_full', OrderDetailScreen(order: Order(multiOrder())), then: () async {
+          await t.drag(find.byType(ListView).first, const Offset(0, -500));
+          await t.pumpAndSettle();
+          await t.tap(find.text('Add payment'));
+        }));
+    testWidgets('42 yarn payment sheet partial', (t) => shot(t, '42_yarn_sheet_partial', OrderDetailScreen(order: Order(multiOrder())), then: () async {
+          await t.drag(find.byType(ListView).first, const Offset(0, -500));
+          await t.pumpAndSettle();
+          await t.tap(find.text('Add payment'));
+          await t.pumpAndSettle();
+          await t.tap(find.text('Partial payment'));
+          await t.pumpAndSettle();
+          await t.enterText(find.byType(TextFormField).first, '10000');
+        }));
+    testWidgets('43 tamil yarn payment sheet', (t) => shot(t, '43_ta_yarn_sheet', OrderDetailScreen(order: Order(multiOrder())), lang: 'ta', then: () async {
+          await t.drag(find.byType(ListView).first, const Offset(0, -500));
+          await t.pumpAndSettle();
+          await t.tap(find.text('பணம் சேர்'));
+          await t.pumpAndSettle();
+          await t.tap(find.text('பகுதித் தொகை'));
+        }));
+    testWidgets('44 payment form full/partial', (t) => shot(t, '44_payment_form_split',
+        const PaymentFormScreen(kind: LedgerKind.supplier, partyId: 's1', partyName: 'Sri Spinning Mills', due: 48500), then: () async {
+          await t.tap(find.text('Full payment'));
         }));
     testWidgets('20 tamil parties', (t) => shot(t, '20_ta_parties', HomeShell(initialUser: user(), initialTab: 2), lang: 'ta'));
   });

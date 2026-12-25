@@ -31,6 +31,9 @@ class _PartyLedgerScreenState extends State<PartyLedgerScreen> {
 
   LedgerKind get kind => widget.entry.kind;
 
+  /// What is still owed on this account (offered as "Full payment"), if anything.
+  double? get _due => (_st?.balance ?? 0) > 0.005 ? _st!.balance : null;
+
   @override
   void initState() {
     super.initState();
@@ -76,12 +79,15 @@ class _PartyLedgerScreenState extends State<PartyLedgerScreen> {
   }
 
   void _recordPayment([StatementEntry? existing]) => Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => PaymentFormScreen(kind: kind, partyId: widget.entry.id, partyName: widget.entry.title, existing: existing),
+        builder: (_) => PaymentFormScreen(
+            kind: kind, partyId: widget.entry.id, partyName: widget.entry.title, existing: existing, due: _due),
       ));
 
   /// Debit / Credit buttons: add a payment or manual adjustment on that side.
   void _newEntry(String side) => Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => PaymentFormScreen(kind: kind, partyId: widget.entry.id, partyName: widget.entry.title, side: side),
+        builder: (_) => PaymentFormScreen(
+            kind: kind, partyId: widget.entry.id, partyName: widget.entry.title, side: side,
+            due: side == paymentSide(kind) ? _due : null),
       ));
 
   Future<void> _openOrder(String id) async {

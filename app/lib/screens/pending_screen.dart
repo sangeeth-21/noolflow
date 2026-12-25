@@ -11,6 +11,7 @@ import '../widgets.dart';
 import 'challan_sheet.dart';
 import 'order_detail_screen.dart';
 import 'party_ledger_screen.dart';
+import 'yarn_payment_sheet.dart';
 
 enum _Tab { vehicles, parties, mills }
 
@@ -96,18 +97,17 @@ class _PendingScreenState extends State<PendingScreen> {
     }
   }
 
-  Future<void> _markYarnPaid(Order o, OrderDrop d) async {
-    final key = d.id ?? o.id;
-    if (_busy.contains(key)) return;
-    setState(() => _busy.add(key));
-    try {
-      await OrdersStore.instance.setYarnPaid(o, true, drop: d.id == null ? null : d);
-      if (mounted) showSnack(context, tr('Yarn payment of {no} marked paid', {'no': o.number}));
-    } on ApiException catch (e) {
-      if (mounted) showSnack(context, tr(e.message));
-    } finally {
-      if (mounted) setState(() => _busy.remove(key));
-    }
+  /// Full or partial payment, with date, method and note (the list reloads through the store listener).
+  Future<void> _payYarn(Order o, OrderDrop d) async {
+    if (d.id == null) return _openOrder(o);
+    final updated = await recordYarnPayment(context, o, d);
+    if (updated == null || !mounted) return;
+    final nd = updated.drops.firstWhere((x) => x.id == d.id, orElse: () => d);
+    showSnack(
+        context,
+        nd.yarnPaid
+            ? tr('Yarn payment of {no} paid in full', {'no': o.number})
+            : tr('Payment saved · balance {amount}', {'amount': rupee(nd.yarnBalance)}));
   }
 
   void _openOrder(Order o) =>
@@ -342,7 +342,7 @@ class _PendingScreenState extends State<PendingScreen> {
         for (final d in o.drops)
           if (d.hasYarnPayment && !d.yarnPaid) (o, d),
     ];
-    final yarnTotal = yarn.fold<double>(0, (s, x) => s + x.$2.yarnDue);
+    final yarnTotal = yarn.fold<double>(0, (s, x) => s + x.$2.yarnBalance);
     return [
       _TotalCard(
         label: tr('Yarn payment (Party → Mill)'),
@@ -362,7 +362,7 @@ class _PendingScreenState extends State<PendingScreen> {
               drop: d,
               busy: _busy.contains(d.id ?? o.id),
               onOpen: () => _openOrder(o),
-              onPaid: () => _markYarnPaid(o, d),
+              onPaid: () => _payYarn(o, d),
             ),
           ),
       SectionLabel(tr('Mill balances')),
@@ -784,10 +784,15 @@ class _YarnCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      d.yarnDue > 0 ? rupee(d.yarnDue) : tr('Price not entered'),
+                      d.yarnDue > 0 ? rupee(d.yarnBalance) : tr('Price not entered'),
                       style: const TextStyle(color: Brand.orange, fontSize: 18, fontWeight: FontWeight.w800),
                     ),
-                    if (d.yarnTax > 0)
+                    if (d.yarnPartial)
+                      Text(
+                        tr('Balance · paid {paid} of {due}', {'paid': rupee(d.yarnPaidSoFar), 'due': rupee(d.yarnDue)}),
+                        style: const TextStyle(color: Brand.textMuted, fontSize: 12, fontWeight: FontWeight.w600),
+                      )
+                    else if (d.yarnTax > 0)
                       Text(
                         tr('incl. GST {tax}', {'tax': rupee(d.yarnTax)}),
                         style: const TextStyle(color: Brand.textMuted, fontSize: 12, fontWeight: FontWeight.w600),
@@ -810,8 +815,8 @@ class _YarnCard extends StatelessWidget {
                         height: 16,
                         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                       )
-                    : const Icon(Icons.check_rounded, size: 18),
-                label: Text(tr('Mark paid'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                    : const Icon(Icons.add_card_rounded, size: 18),
+                label: Text(tr('Pay'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
               ),
             ],
           ),

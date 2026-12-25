@@ -314,6 +314,11 @@ type DropRow = {
   yarn_paid: number;
   yarn_paid_at: number | null;
   challan_no: string | null;
+  payments?: YarnPaymentRow[];
+};
+
+type YarnPaymentRow = {
+  id: string; drop_id: string; amount_paise: number; payment_date: string; method: string; note: string | null; created_at: number;
 };
 
 const DROP_SELECT = `SELECT d.*,
@@ -345,23 +350,36 @@ const toDrop = (d: DropRow, mode: OrderRow["mode"]) => {
     taxAmount: rupees(tax),
     billWithTax: rupees(d.bill_paise + tax),
     // One-way: the yarn (+ GST on it) this party pays the mill directly. Tracked, not in our accounts.
-    yarnPayment: twoWay
-      ? null
-      : {
-          amount: rupees(d.yarn_cost_paise + d.tax_paise),
-          yarnValue: rupees(d.yarn_cost_paise),
-          tax: rupees(d.tax_paise),
-          status: d.yarn_paid ? "paid" : "pending",
-          paidAt: d.yarn_paid_at,
-        },
+    // Paid in one go or in parts: every part is in `payments` (oldest first).
+    yarnPayment: twoWay ? null : yarnPaymentOf([d]),
   };
 };
+
+/** Yarn payment summary for one drop or a whole order: due, paid so far, balance and the payment log. */
+function yarnPaymentOf(drops: DropRow[]) {
+  const due = drops.reduce((s, d) => s + d.yarn_cost_paise + d.tax_paise, 0);
+  const payments = drops.flatMap((d) => d.payments ?? []).sort((a, b) => a.payment_date.localeCompare(b.payment_date) || a.created_at - b.created_at);
+  const paid = payments.reduce((s, p) => s + p.amount_paise, 0);
+  const allPaid = drops.length > 0 && drops.every((d) => d.yarn_paid);
+  return {
+    amount: rupees(due),
+    yarnValue: rupees(drops.reduce((s, d) => s + d.yarn_cost_paise, 0)),
+    tax: rupees(drops.reduce((s, d) => s + d.tax_paise, 0)),
+    paid: rupees(paid),
+    balance: rupees(allPaid ? 0 : Math.max(0, due - paid)),
+    // Older app versions only know "paid" / "pending"; "partial" reads as not paid there.
+    status: allPaid ? "paid" : paid > 0 ? "partial" : "pending",
+    paidAt: allPaid ? Math.max(0, ...drops.map((d) => d.yarn_paid_at ?? 0)) || null : null,
+    payments: payments.map((p) => ({
+      id: p.id, dropId: p.drop_id, amount: rupees(p.amount_paise), date: p.payment_date, method: p.method, note: p.note, createdAt: p.created_at,
+    })),
+  };
+}
 
 const toOrder = (r: OrderRow, dropRows: DropRow[]) => {
   const drops = dropRows.map((d) => toDrop(d, r.mode));
   const first = drops[0];
   const oneWay = r.mode === "one_way";
-  const allPaid = dropRows.length > 0 && dropRows.every((d) => d.yarn_paid);
   return {
     id: r.id,
     orderNo: r.order_no,
@@ -402,15 +420,7 @@ const toOrder = (r: OrderRow, dropRows: DropRow[]) => {
     commissionPerBundle: r.commission_bundle_paise === null ? null : rupees(r.commission_bundle_paise),
     dieselCharge: rupees(r.diesel_paise),
     // One-way: all the yarn (+ GST) the parties pay the mill. "paid" once every drop is paid.
-    yarnPayment: oneWay
-      ? {
-          amount: rupees(dropRows.reduce((s, d) => s + d.yarn_cost_paise + d.tax_paise, 0)),
-          yarnValue: rupees(r.yarn_cost_paise),
-          tax: rupees(dropRows.reduce((s, d) => s + d.tax_paise, 0)),
-          status: allPaid ? "paid" : "pending",
-          paidAt: allPaid ? Math.max(...dropRows.map((d) => d.yarn_paid_at ?? 0)) : null,
-        }
-      : null,
+    yarnPayment: oneWay ? yarnPaymentOf(dropRows) : null,
     notes: r.notes,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -425,8 +435,20 @@ async function withDrops(c: Context<AppEnv>, rows: OrderRow[]) {
   )
     .bind(c.get("user").id, JSON.stringify(rows.map((r) => r.id)))
     .all<DropRow>();
+  const oneWay = rows.filter((r) => r.mode === "one_way").map((r) => r.id);
+  const pays = oneWay.length
+    ? (await c.env.DB.prepare(
+        `SELECT id, drop_id, amount_paise, payment_date, method, note, created_at FROM yarn_payments
+          WHERE user_id = ? AND deleted_at IS NULL AND order_id IN (SELECT value FROM json_each(?))`,
+      ).bind(c.get("user").id, JSON.stringify(oneWay)).all<YarnPaymentRow>()).results
+    : [];
+  const byDrop = new Map<string, YarnPaymentRow[]>();
+  for (const p of pays) byDrop.set(p.drop_id, [...(byDrop.get(p.drop_id) ?? []), p]);
   const byOrder = new Map<string, DropRow[]>();
-  for (const d of results) byOrder.set(d.order_id, [...(byOrder.get(d.order_id) ?? []), d]);
+  for (const d of results) {
+    d.payments = byDrop.get(d.id) ?? [];
+    byOrder.set(d.order_id, [...(byOrder.get(d.order_id) ?? []), d]);
+  }
   return rows.map((r) => toOrder(r, byOrder.get(r.id) ?? []));
 }
 
@@ -742,11 +764,28 @@ orders.put("/:id", validate(orderSchema), async (c) => {
     ).bind(...orderValues(o, a, names), now(), id, c.get("user").id),
     c.env.DB.prepare("DELETE FROM order_drops WHERE order_id = ?").bind(id),
     ...dropInserts(c, id, o, a, names, keep),
+    syncDropsPaid(c, id),
     syncYarnPaid(c, id),
   ]);
   await syncDriverDays(c, [[before.driver_id, before.order_date], [o.driverId, o.orderDate]]);
   return c.json({ item: await loadOrder(c, id) });
 });
+
+/**
+ * Each drop's paid flag from its payment log: paid once the payments cover yarn + GST.
+ * A drop with no price entered (nothing due) keeps the flag it was given.
+ */
+const PAID_SUM = "(SELECT COALESCE(SUM(amount_paise), 0) FROM yarn_payments p WHERE p.drop_id = order_drops.id AND p.deleted_at IS NULL)";
+const syncDropsPaid = (c: Context<AppEnv>, orderId: string) =>
+  c.env.DB.prepare(
+    `UPDATE order_drops SET
+       yarn_paid    = CASE WHEN yarn_cost_paise + tax_paise > 0 THEN ${PAID_SUM} >= yarn_cost_paise + tax_paise ELSE yarn_paid END,
+       yarn_paid_at = CASE WHEN yarn_cost_paise + tax_paise > 0 THEN
+                        CASE WHEN ${PAID_SUM} >= yarn_cost_paise + tax_paise
+                             THEN (SELECT MAX(created_at) FROM yarn_payments p WHERE p.drop_id = order_drops.id AND p.deleted_at IS NULL) END
+                      ELSE yarn_paid_at END
+     WHERE order_id = ?`,
+  ).bind(orderId);
 
 /** The order's own yarn_paid flag = every drop paid. */
 const syncYarnPaid = (c: Context<AppEnv>, id: string) =>
@@ -755,6 +794,9 @@ const syncYarnPaid = (c: Context<AppEnv>, id: string) =>
        yarn_paid_at = (SELECT MAX(yarn_paid_at) FROM order_drops WHERE order_id = ?1)
      WHERE id = ?1`,
   ).bind(id);
+
+/** Today in India (YYYY-MM-DD). */
+const todayIst = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 
 // Quick status change for tracking (pending → in transit → delivered, or cancelled).
 // On delivery the app can send each party's delivery challan no. with it.
@@ -780,27 +822,117 @@ orders.patch("/:id/status", validate(statusSchema), async (c) => {
   return c.json({ item: await loadOrder(c, c.req.param("id")) });
 });
 
-// Mark a party's yarn payment to the mill as pending / paid (one-way orders):
-// one drop with dropId, or every drop of the order without it.
+// ---------- Yarn payment: party → mill (one-way orders), paid in full or in parts ----------
+
+async function oneWayOrder(c: Context<AppEnv>) {
+  const order = await getOrder(c, c.req.param("id")!); // 404 if not this user's
+  if (order.mode !== "one_way") throw new HTTPException(400, { message: "Yarn payment is only for one-way orders" });
+  return order;
+}
+
+/** Recompute paid flags and touch the order after its payment log changed. */
+const afterYarnChange = (c: Context<AppEnv>, orderId: string) => [
+  syncDropsPaid(c, orderId),
+  syncYarnPaid(c, orderId),
+  c.env.DB.prepare("UPDATE orders SET updated_at = ? WHERE id = ?").bind(now(), orderId),
+];
+
+const yarnPaymentSchema = z
+  .object({
+    // Drops of orders from before v1.5 have 32-hex ids (not UUID format): accept any id.
+    dropId: z.string().min(1).max(64),
+    full: z.boolean().default(false), // pay whatever is still due
+    amount: z.number().positive("Enter an amount more than 0").max(1e9, "Amount is too large").optional(),
+    date: isoDate,
+    method: z.enum(["cash", "upi", "bank", "cheque", "other"]).default("cash"),
+    note: optText(300),
+  })
+  .refine((v) => v.full || v.amount !== undefined, { message: "Enter an amount", path: ["amount"] });
+
+// Record a payment (full balance or a part) a party made to the mill for one drop's yarn.
+orders.post("/:id/yarn-payments", validate(yarnPaymentSchema), async (c) => {
+  const order = await oneWayOrder(c);
+  const v = c.req.valid("json");
+  const uid = c.get("user").id;
+  const drop = await c.env.DB.prepare(
+    `SELECT yarn_cost_paise + tax_paise AS due, yarn_paid, ${PAID_SUM} AS paid FROM order_drops WHERE id = ? AND order_id = ? AND user_id = ?`,
+  ).bind(v.dropId, order.id, uid).first<{ due: number; yarn_paid: number; paid: number }>();
+  if (!drop) throw new HTTPException(404, { message: "Drop not found" });
+
+  if (drop.due <= 0) {
+    // No yarn price on the order: nothing to add up, so only "paid in full" can be marked.
+    if (!v.full) throw new HTTPException(400, { message: "Enter the yarn price on the order first" });
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE order_drops SET yarn_paid = 1, yarn_paid_at = ? WHERE id = ?").bind(now(), v.dropId),
+      ...afterYarnChange(c, order.id),
+    ]);
+    return c.json({ item: await loadOrder(c, order.id) }, 201);
+  }
+
+  const balance = drop.due - drop.paid;
+  if (balance <= 0) throw new HTTPException(400, { message: "This yarn payment is already paid in full" });
+  const amount = v.full ? balance : toPaise(v.amount!);
+  if (amount > balance) {
+    throw new HTTPException(400, { message: `More than the balance of ₹${(balance / 100).toLocaleString("en-IN")}` });
+  }
+  // Insert only if it still fits the balance (two phones paying at once can't overpay).
+  const [ins] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO yarn_payments (id, user_id, order_id, drop_id, amount_paise, payment_date, method, note, created_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE (SELECT yarn_cost_paise + tax_paise FROM order_drops WHERE id = ?4)
+              - (SELECT COALESCE(SUM(amount_paise), 0) FROM yarn_payments WHERE drop_id = ?4 AND deleted_at IS NULL) >= ?5`,
+    ).bind(crypto.randomUUID(), uid, order.id, v.dropId, amount, v.date, v.method, v.note, now()),
+    ...afterYarnChange(c, order.id),
+  ]);
+  if (!ins?.meta.changes) throw new HTTPException(409, { message: "The balance changed. Refresh and try again." });
+  return c.json({ item: await loadOrder(c, order.id) }, 201);
+});
+
+// Remove a payment entered by mistake. It's only hidden; the balance is recalculated.
+orders.delete("/:id/yarn-payments/:pid", async (c) => {
+  const order = await oneWayOrder(c);
+  const [r] = await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE yarn_payments SET deleted_at = ? WHERE id = ? AND order_id = ? AND user_id = ? AND deleted_at IS NULL")
+      .bind(now(), c.req.param("pid"), order.id, c.get("user").id),
+    ...afterYarnChange(c, order.id),
+  ]);
+  if (!r?.meta.changes) throw new HTTPException(404, { message: "Payment not found" });
+  return c.json({ item: await loadOrder(c, order.id) });
+});
+
+// Older app versions (before 1.6): mark a drop (or every drop) Paid / Pending in one tap.
+// Paid = a payment of whatever is still due, dated today; Pending = hide its payments.
 orders.patch(
   "/:id/yarn-payment",
-  // Drops of orders from before v1.5 have 32-hex ids (not UUID format): accept any id.
   validate(z.object({ status: z.enum(["pending", "paid"]), dropId: z.string().min(1).max(64).optional() })),
   async (c) => {
-    const order = await getOrder(c, c.req.param("id")); // 404 if not this user's
-    if (order.mode !== "one_way") {
-      throw new HTTPException(400, { message: "Yarn payment status is only for one-way orders" });
-    }
+    const order = await oneWayOrder(c);
     const { status, dropId } = c.req.valid("json");
-    const paid = status === "paid";
-    const [r] = await c.env.DB.batch([
-      c.env.DB.prepare(
-        `UPDATE order_drops SET yarn_paid = ?, yarn_paid_at = ? WHERE order_id = ? AND user_id = ?${dropId ? " AND id = ?" : ""}`,
-      ).bind(paid ? 1 : 0, paid ? now() : null, order.id, c.get("user").id, ...(dropId ? [dropId] : [])),
-      syncYarnPaid(c, order.id),
-      c.env.DB.prepare("UPDATE orders SET updated_at = ? WHERE id = ?").bind(now(), order.id),
-    ]);
-    if (!r?.meta.changes) throw new HTTPException(404, { message: "Drop not found" });
+    const uid = c.get("user").id;
+    const db = c.env.DB;
+    const { results: drops } = await db.prepare(
+      `SELECT id, yarn_cost_paise + tax_paise AS due, ${PAID_SUM} AS paid FROM order_drops WHERE order_id = ? AND user_id = ?${dropId ? " AND id = ?" : ""}`,
+    ).bind(order.id, uid, ...(dropId ? [dropId] : [])).all<{ id: string; due: number; paid: number }>();
+    if (!drops.length) throw new HTTPException(404, { message: "Drop not found" });
+    const t = now();
+    const stmts = drops.flatMap((d) => {
+      if (status === "pending") {
+        return [
+          db.prepare("UPDATE yarn_payments SET deleted_at = ? WHERE drop_id = ? AND deleted_at IS NULL").bind(t, d.id),
+          db.prepare("UPDATE order_drops SET yarn_paid = 0, yarn_paid_at = NULL WHERE id = ?").bind(d.id),
+        ];
+      }
+      if (d.due <= 0) return [db.prepare("UPDATE order_drops SET yarn_paid = 1, yarn_paid_at = ? WHERE id = ?").bind(t, d.id)];
+      if (d.due - d.paid <= 0) return [];
+      return [
+        db.prepare(
+          `INSERT INTO yarn_payments (id, user_id, order_id, drop_id, amount_paise, payment_date, method, note, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'other', 'Marked paid', ?)`,
+        ).bind(crypto.randomUUID(), uid, order.id, d.id, d.due - d.paid, todayIst(), t),
+      ];
+    });
+    await db.batch([...stmts, ...afterYarnChange(c, order.id)]);
     return c.json({ item: await loadOrder(c, order.id) });
   },
 );

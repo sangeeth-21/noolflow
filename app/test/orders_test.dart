@@ -259,13 +259,17 @@ void main() {
       expect(find.text('Paid'), findsOneWidget);
     });
 
-    testWidgets('order details: section with Pending / Paid buttons', (tester) async {
+    testWidgets('order details: yarn payment section (paid / pending)', (tester) async {
+      tester.view.physicalSize = const Size(800, 4000); // whole (lazy) list built
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(_wrap(OrderDetailScreen(order: Order(withYarn('paid')))));
       expect(find.text('YARN PAYMENT (PARTY → MILL)'), findsOneWidget);
       expect(find.text('₹1,20,000'), findsOneWidget);
-      expect(find.widgetWithText(InkWell, 'Pending'), findsNWidgets(2)); // tracking step + yarn button
-      expect(find.widgetWithText(InkWell, 'Paid'), findsOneWidget);
-      expect(find.textContaining('Marked paid on'), findsOneWidget);
+      expect(find.textContaining('Paid in full on'), findsOneWidget);
+      expect(find.text('Record payment'), findsNothing);
+      await tester.pumpWidget(_wrap(OrderDetailScreen(key: UniqueKey(), order: Order(withYarn('pending')))));
+      expect(find.textContaining('The party pays the mill directly', skipOffstage: false), findsOneWidget);
     });
 
     testWidgets('two-way orders have no yarn payment section', (tester) async {
@@ -326,8 +330,8 @@ void main() {
       expect(find.text('₹1,00,800', skipOffstage: false), findsOneWidget); // 600 kg × ₹150 + 12% GST
       expect(find.text('₹67,200', skipOffstage: false), findsOneWidget); // 400 kg × ₹150 + 12% GST
       expect(find.textContaining('+ GST 12% ₹10,800', skipOffstage: false), findsOneWidget);
-      expect(find.widgetWithText(InkWell, 'Paid', skipOffstage: false), findsNWidgets(2));
-      expect(find.textContaining('Marked paid on', skipOffstage: false), findsOneWidget);
+      expect(find.text('Record payment', skipOffstage: false), findsOneWidget); // party 1 still to pay
+      expect(find.textContaining('Paid in full on', skipOffstage: false), findsOneWidget); // party 2
     });
 
     testWidgets('order form: add a second party to the same trip, then remove it', (tester) async {
